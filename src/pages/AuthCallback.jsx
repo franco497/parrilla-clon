@@ -1,7 +1,6 @@
 // src/pages/AuthCallback.jsx
 import { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
-import { getAuthMode, AUTH_MODE } from "../lib/environment";
 
 function AuthCallback() {
   const [status, setStatus] = useState("Verificando tu enlace...");
