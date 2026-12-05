@@ -39,6 +39,7 @@
   from = "/*"
   to = "/index.html"
   status = 200
+  force = true
 
 # ============================================
 # HEADERS DE SEGURIDAD Y CACHÉ
