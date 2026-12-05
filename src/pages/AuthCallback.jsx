@@ -8,10 +8,15 @@ function AuthCallback() {
   const [error, setError] = useState(null);
   const [processed, setProcessed] = useState(false);
 
-  // ─── Extrae token del SMTP propio (?token=...) ───
+  // ─── Extrae token del SMTP propio (?token=...) usando href completo ───
   const extractSmtpToken = () => {
-    const params = new URLSearchParams(window.location.search);
-    return params.get("token");
+    const currentUrl = window.location.href;
+    const match = currentUrl.match(/[?&]token=([^&]+)/);
+    if (match) {
+      console.log("🔑 Token SMTP extraído de URL:", match[1].substring(0, 20) + "...");
+      return match[1];
+    }
+    return null;
   };
 
   // ─── Extrae sesión del hash (Supabase implicit) ───
@@ -29,8 +34,9 @@ function AuthCallback() {
 
   // ─── Detecta código PKCE de Supabase (?code=...) ───
   const extractPkceCode = () => {
-    const params = new URLSearchParams(window.location.search);
-    return params.get("code");
+    const currentUrl = window.location.href;
+    const match = currentUrl.match(/[?&]code=([^&]+)/);
+    return match ? match[1] : null;
   };
 
   const hasActiveSession = () => {
@@ -45,6 +51,7 @@ function AuthCallback() {
   };
 
   const redirectToDashboard = () => {
+    console.log("➡️ Redirigiendo al dashboard...");
     // Limpiar tokens de la URL antes de navegar
     window.history.replaceState({}, "", "/dashboard");
     window.location.replace("/dashboard");
@@ -55,6 +62,9 @@ function AuthCallback() {
     setProcessed(true);
 
     const verify = async () => {
+      console.log("🔍 AuthCallback - URL completa:", window.location.href);
+      console.log("🔍 AuthCallback - Search:", window.location.search);
+
       try {
         // ═══════════════════════════════════════════════════════
         // CASO 1: Supabase PKCE (?code=...) — LOCAL
@@ -100,6 +110,8 @@ function AuthCallback() {
         const smtpToken = extractSmtpToken();
         if (smtpToken) {
           console.log("🔑 Detectado token SMTP propio (prod)");
+          console.log("🌐 Haciendo fetch a verify-magic-link...");
+
           const response = await fetch("/.netlify/functions/verify-magic-link", {
             method: "POST",
             headers: {
@@ -109,7 +121,11 @@ function AuthCallback() {
             body: JSON.stringify({ token: smtpToken }),
           });
 
+          console.log("📡 Respuesta del fetch - Status:", response.status);
+
           const responseText = await response.text();
+          console.log("📄 Respuesta del fetch - Texto:", responseText.substring(0, 200));
+
           let data;
           try {
             data = JSON.parse(responseText);
@@ -126,6 +142,7 @@ function AuthCallback() {
             throw new Error("No se recibió sesión del servidor");
           }
 
+          console.log("✅ Sesión recibida del servidor:", data.session.user?.email);
           localStorage.setItem("supabaseSession", JSON.stringify(data.session));
           setStatus("✅ Sesión iniciada. Redirigiendo...");
           redirectToDashboard();
