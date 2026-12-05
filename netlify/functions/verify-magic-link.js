@@ -2,9 +2,10 @@
 import { createClient } from "@supabase/supabase-js";
 import jwt from "jsonwebtoken";
 
-const supabase = createClient(
+//  Cliente ADMIN
+const supabaseAdmin = createClient(
   process.env.SUPABASE_URL,
-  process.env.SUPABASE_SECRET_KEY,
+  process.env.SUPABASE_SECRET_KEY
 );
 
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -13,20 +14,7 @@ if (!JWT_SECRET) {
   throw new Error("JWT_SECRET es requerido");
 }
 
-// LISTA NEGRA EN MEMORIA (se reinicia al reiniciar la función)
-// En Netlify Functions, esto se mantiene mientras la función está activa
-const usedTokens = new Set();
-
-// Limpiar tokens expirados cada hora
-setInterval(
-  () => {
-    console.log(`🧹 Limpiando lista negra: ${usedTokens.size} tokens`);
-    usedTokens.clear();
-  },
-  60 * 60 * 1000,
-); // 1 hora
-
-// VERIFICAR JWT
+//  Verificar JWT
 function verifyJWT(token) {
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
@@ -39,33 +27,21 @@ function verifyJWT(token) {
   }
 }
 
-// FUNCIÓN PARA INICIAR SESIÓN CON REINTENTOS
-const loginWithRetry = async (
-  email,
-  password,
-  maxRetries = 5,
-  delay = 2000,
-) => {
-  console.log(`🔐 Intentando iniciar sesión para: ${email}`);
-
+//  Login con reintentos
+const loginWithRetry = async (email, password, maxRetries = 5, delay = 2000) => {
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({
+      const { data, error } = await supabaseAdmin.auth.signInWithPassword({
         email,
         password,
       });
-
       if (!error && data?.session) {
         console.log(`✅ Sesión iniciada en intento ${attempt}`);
         return { data, error: null };
       }
-
       if (error) {
         console.warn(`⚠️ Intento ${attempt} falló: ${error.message}`);
-        if (
-          error.message?.includes("Invalid login credentials") &&
-          attempt < maxRetries
-        ) {
+        if (error.message?.includes("Invalid login credentials") && attempt < maxRetries) {
           await new Promise((resolve) => setTimeout(resolve, delay));
           continue;
         }
@@ -100,7 +76,6 @@ export const handler = async (event) => {
     const { token } = JSON.parse(event.body);
 
     if (!token) {
-      console.error("❌ Token vacío");
       return {
         statusCode: 400,
         headers: {
@@ -111,9 +86,8 @@ export const handler = async (event) => {
       };
     }
 
-    // VERIFICAR JWT
+    //  1. Verificar JWT
     const { valid, email, decoded, jti, error } = verifyJWT(token);
-
     if (!valid) {
       console.error("❌ JWT inválido:", error);
       return {
@@ -126,38 +100,74 @@ export const handler = async (event) => {
       };
     }
 
-    // VERIFICAR SI EL TOKEN YA FUE USADO (lista negra en memoria)
-    if (jti && usedTokens.has(jti)) {
-      console.error(`❌ Token ya usado (jti: ${jti})`);
+    //  2. Buscar el TOKEN en la DB (tu columna se llama `token`)
+    const { data: dbToken, error: dbError } = await supabaseAdmin
+      .from("magic_links")
+      .select("*")
+      .eq("token", token) // ← busca por `token` (texto plano)
+      .single();
+
+    if (dbError || !dbToken) {
+      console.error("❌ Token no encontrado en DB");
       return {
         statusCode: 400,
         headers: {
           "Content-Type": "application/json",
           "Access-Control-Allow-Origin": "*",
         },
-        body: JSON.stringify({ error: "Token inválido o expirado" }),
+        body: JSON.stringify({ error: "Token inválido" }),
       };
     }
 
-    console.log(`✅ JWT válido para: ${email}`);
-
-    // MARCAR EL TOKEN COMO USADO (guardar en lista negra)
-    if (jti) {
-      usedTokens.add(jti);
-      console.log(`✅ Token marcado como usado (jti: ${jti})`);
+    //  3. Verificar que no esté usado y que no haya expirado
+    if (dbToken.is_used) {
+      console.error("❌ Token ya usado");
+      return {
+        statusCode: 400,
+        headers: {
+          "Content-Type": "application/json",
+          "Access-Control-Allow-Origin": "*",
+        },
+        body: JSON.stringify({ error: "Token ya utilizado" }),
+      };
     }
 
-    // GENERAR CONTRASEÑA TEMPORAL CORTA
+    if (new Date(dbToken.expires_at) < new Date()) {
+      console.error("❌ Token expirado");
+      return {
+        statusCode: 400,
+        headers: {
+          "Content-Type": "application/json",
+          "Access-Control-Allow-Origin": "*",
+        },
+        body: JSON.stringify({ error: "Token expirado" }),
+      };
+    }
+
+    //  4. Marcar como usado (ANTES de crear la sesión)
+    const { error: updateError } = await supabaseAdmin
+      .from("magic_links")
+      .update({ is_used: true }) // ← tu columna booleana
+      .eq("id", dbToken.id);
+
+    if (updateError) {
+      console.error("❌ Error marcando token como usado:", updateError);
+      return {
+        statusCode: 500,
+        headers: {
+          "Content-Type": "application/json",
+          "Access-Control-Allow-Origin": "*",
+        },
+        body: JSON.stringify({ error: "Error interno" }),
+      };
+    }
+
+    //  5. Generar contraseña temporal
     const temporaryPassword =
       "Temp_" + token.substring(0, 20) + "_" + Date.now().toString().slice(-6);
-    console.warn(
-      `🔐 Contraseña temporal generada (${temporaryPassword.length} caracteres)`,
-    );
 
-    // VERIFICAR SI EL USUARIO YA EXISTE
-    const { data: users, error: listError } =
-      await supabase.auth.admin.listUsers();
-
+    //  6. Verificar si el usuario existe
+    const { data: users, error: listError } = await supabaseAdmin.auth.admin.listUsers();
     if (listError) {
       console.error("❌ Error listando usuarios:", listError);
       return {
@@ -172,15 +182,12 @@ export const handler = async (event) => {
 
     const existingUser = users?.users?.find((user) => user.email === email);
 
-    // SI EL USUARIO NO EXISTE, CREARLO
     if (!existingUser) {
-      console.log("🆕 Usuario no existe, creando...");
-      const { error: signUpError } = await supabase.auth.admin.createUser({
+      const { error: signUpError } = await supabaseAdmin.auth.admin.createUser({
         email: email,
         password: temporaryPassword,
         email_confirm: true,
       });
-
       if (signUpError) {
         console.error("❌ Error creando usuario:", signUpError);
         return {
@@ -192,15 +199,12 @@ export const handler = async (event) => {
           body: JSON.stringify({ error: "Error creando usuario" }),
         };
       }
-      console.log(`✅ Usuario creado: ${email}`);
       await new Promise((resolve) => setTimeout(resolve, 2000));
     } else {
-      console.log("👤 Usuario ya existe, actualizando contraseña...");
-      const { error: updateError } = await supabase.auth.admin.updateUserById(
+      const { error: updateError } = await supabaseAdmin.auth.admin.updateUserById(
         existingUser.id,
         { password: temporaryPassword },
       );
-
       if (updateError) {
         console.error("❌ Error actualizando contraseña:", updateError);
         return {
@@ -212,11 +216,10 @@ export const handler = async (event) => {
           body: JSON.stringify({ error: "Error actualizando contraseña" }),
         };
       }
-      console.log("✅ Contraseña actualizada");
       await new Promise((resolve) => setTimeout(resolve, 2000));
     }
 
-    // INICIAR SESIÓN CON REINTENTOS
+    //  7. Iniciar sesión
     const { data: session, error: loginError } = await loginWithRetry(
       email,
       temporaryPassword,
@@ -235,8 +238,6 @@ export const handler = async (event) => {
         body: JSON.stringify({ error: "Error iniciando sesión" }),
       };
     }
-
-    console.log(`✅ Sesión iniciada: ${session.session.user.email}`);
 
     return {
       statusCode: 200,

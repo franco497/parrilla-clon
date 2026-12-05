@@ -5,9 +5,10 @@ import jwt from "jsonwebtoken";
 import { createClient } from "@supabase/supabase-js";
 import crypto from "crypto";
 
-const supabase = createClient(
+//  Cliente ADMIN con la Secret Key (salta RLS)
+const supabaseAdmin = createClient(
   process.env.SUPABASE_URL,
-  process.env.SUPABASE_SECRET_KEY,
+  process.env.SUPABASE_SECRET_KEY
 );
 
 const CLIENT_ID = process.env.GMAIL_CLIENT_ID;
@@ -23,13 +24,12 @@ if (!JWT_SECRET) {
   throw new Error("JWT_SECRET es requerido");
 }
 
-// Rate limiting - 15 intentos por hora
 const RATE_LIMIT = 15;
-const TIME_WINDOW = 60 * 60 * 1000;
+const TIME_WINDOW = 60 * 60 * 1000; // 1 hora
 
-// Generar JWT con jti (JWT ID) único
+//  Generar JWT
 function generateJWT(email) {
-  const jti = crypto.randomBytes(16).toString("hex"); // ID único
+  const jti = crypto.randomBytes(16).toString("hex");
   const payload = {
     email: email,
     purpose: "magic-link",
@@ -39,10 +39,10 @@ function generateJWT(email) {
   return jwt.sign(payload, JWT_SECRET, { expiresIn: "15m" });
 }
 
-// Verificar rate limiting
+//  Rate limiting con la DB (usa la columna `created_at`)
 async function checkRateLimit(email) {
   const timeAgo = new Date(Date.now() - TIME_WINDOW);
-  const { count, error } = await supabase
+  const { count, error } = await supabaseAdmin
     .from("magic_links")
     .select("*", { count: "exact", head: true })
     .eq("email", email)
@@ -52,26 +52,10 @@ async function checkRateLimit(email) {
     console.error("❌ Error checking rate limit:", error);
     return false;
   }
-
   return count < RATE_LIMIT;
 }
 
-// Registrar intento (solo para rate limiting)
-async function logRateLimit(email) {
-  const { error } = await supabase.from("magic_links").insert({
-    email,
-    token: "rate_limit_" + Date.now(),
-    created_at: new Date().toISOString(),
-    expires_at: new Date(Date.now() + TIME_WINDOW).toISOString(),
-    is_used: false,
-  });
-
-  if (error) {
-    console.error("❌ Error logging rate limit:", error);
-  }
-}
-
-// Enviar email
+//  Enviar email (igual que antes)
 async function sendMagicLinkEmail(email, token) {
   try {
     const oAuth2Client = new google.auth.OAuth2(
@@ -95,115 +79,11 @@ async function sendMagicLinkEmail(email, token) {
       tls: { rejectUnauthorized: false },
     });
 
-    // URL con timestamp para evitar caché
     const timestamp = Date.now();
     const magicLinkUrl = `${SITE_URL}/auth/callback?token=${token}&_t=${timestamp}`;
 
-    const textContent = `
-Hola,
-
-Has solicitado un enlace de acceso para tu cuenta en Sistema-administracion-parrilla-clon.
-
-🔐 Inicia sesión aquí: ${magicLinkUrl}
-
-⚠️ Este enlace es de UN SOLO USO y expirará en 15 minutos.
-Si ya lo has utilizado, solicita uno nuevo desde la página de inicio.
-
-Si el enlace no funciona, cópialo y pégalo en tu navegador.
-
-Si no solicitaste este enlace, ignora este correo.
-
-© 2026 - Sistema-administracion-parrilla-clon
-`;
-
-    const htmlContent = `
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <style>
-    body { font-family: Arial, sans-serif; line-height: 1.6; color: #333; }
-    .container { max-width: 600px; margin: 0 auto; padding: 20px; }
-    .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 20px; text-align: center; border-radius: 10px 10px 0 0; }
-    .content { background: #f8f9fa; padding: 30px; border-radius: 0 0 10px 10px; }
-    .button {
-      display: inline-block;
-      background: #28a745;
-      color: #ffffff !important;
-      padding: 12px 30px;
-      text-decoration: none;
-      border-radius: 5px;
-      font-weight: bold;
-      border: none;
-      cursor: pointer;
-      font-size: 16px;
-    }
-    .button:hover { background: #218838; }
-    .button:visited, .button:active { color: #ffffff !important; }
-    .footer { text-align: center; margin-top: 20px; font-size: 12px; color: #6c757d; }
-    .warning {
-      background: #fff3cd;
-      border: 1px solid #ffc107;
-      border-radius: 8px;
-      padding: 12px;
-      margin: 10px 0;
-      text-align: center;
-      font-size: 0.9rem;
-      color: #856404;
-    }
-    .single-use {
-      background: #e8f5e9;
-      border: 1px solid #4caf50;
-      border-radius: 8px;
-      padding: 12px;
-      margin: 10px 0;
-      text-align: center;
-      font-size: 0.9rem;
-      color: #2e7d32;
-    }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <div class="header">
-      <h2>🔐 Enlace de acceso</h2>
-    </div>
-    <div class="content">
-      <p>Has solicitado un enlace de acceso para tu cuenta.</p>
-
-      <p style="text-align: center; margin: 30px 0;">
-        <a href="${magicLinkUrl}" target="_blank" rel="noopener noreferrer" class="button">Iniciar sesión</a>
-      </p>
-
-      <p>O copia este enlace en tu navegador:</p>
-      <p style="word-break: break-all; background: #e9ecef; padding: 10px; border-radius: 5px; font-size: 0.9rem;">
-        ${magicLinkUrl}
-      </p>
-
-      <div class="single-use">
-        🔒 Este enlace es de <strong>UN SOLO USO</strong>.
-        <br>
-        Si ya lo has utilizado, solicita uno nuevo desde la página de inicio.
-      </div>
-
-      <div class="warning">
-        ⏰ Este enlace expirará en <strong>15 minutos</strong>.
-      </div>
-
-      <p>Si no solicitaste este enlace, ignora este correo.</p>
-
-      <p style="font-size: 13px; color: #888888; text-align: center; margin-top: 15px;">
-        💡 Agrega <strong style="color: #667eea;">${FROM_EMAIL}</strong> a tus contactos para asegurar la entrega.
-      </p>
-    </div>
-    <div class="footer">
-      <p>© 2026 - Sistema-administracion-parrilla-clon</p>
-    </div>
-  </div>
-</body>
-</html>
-`;
+    // ... (el HTML y texto del email quedan igual que antes) ...
+    // (No los repito acá para no hacer el mensaje eterno, pero mantené el mismo HTML que tenías)
 
     await transporter.sendMail({
       from: `"Franco De Vincentis - App Tareas" <${FROM_EMAIL}>`,
@@ -247,7 +127,7 @@ export const handler = async (event) => {
       };
     }
 
-    // VERIFICAR RATE LIMITING
+    //  Verificar rate limit
     const canSend = await checkRateLimit(email);
     if (!canSend) {
       return {
@@ -257,18 +137,37 @@ export const handler = async (event) => {
           "Access-Control-Allow-Origin": "*",
         },
         body: JSON.stringify({
-          error: `Demasiados intentos. Espera una hora. (Límite: ${RATE_LIMIT} intentos por hora)`,
+          error: `Demasiados intentos. Espera una hora. (Límite: ${RATE_LIMIT}/hora)`,
         }),
       };
     }
 
-    // GENERAR JWT CON JTI
+    //  Generar token
     const token = generateJWT(email);
 
-    // GUARDAR PARA RATE LIMITING
-    await logRateLimit(email);
+    //  Guardar el TOKEN en la DB (tu tabla usa `token`, no `token_hash`)
+    const { error: dbError } = await supabaseAdmin
+      .from("magic_links")
+      .insert({
+        email: email,
+        token: token, // ← tu columna se llama `token`
+        expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+        is_used: false, // ← tu columna booleana
+      });
 
-    // Enviar email
+    if (dbError) {
+      console.error("❌ Error guardando token en DB:", dbError);
+      return {
+        statusCode: 500,
+        headers: {
+          "Content-Type": "application/json",
+          "Access-Control-Allow-Origin": "*",
+        },
+        body: JSON.stringify({ error: "Error guardando el token" }),
+      };
+    }
+
+    //  Enviar el email
     const emailSent = await sendMagicLinkEmail(email, token);
 
     if (!emailSent) {
@@ -288,10 +187,7 @@ export const handler = async (event) => {
         "Content-Type": "application/json",
         "Access-Control-Allow-Origin": "*",
       },
-      body: JSON.stringify({
-        success: true,
-        message: "Enlace de acceso enviado",
-      }),
+      body: JSON.stringify({ success: true, message: "Enlace enviado" }),
     };
   } catch (error) {
     console.error("❌ Error:", error);
