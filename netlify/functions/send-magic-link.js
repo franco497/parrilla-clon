@@ -55,7 +55,7 @@ async function checkRateLimit(email) {
   return count < RATE_LIMIT;
 }
 
-//  Enviar email (igual que antes)
+// ✅ Enviar email (con el HTML y texto completos)
 async function sendMagicLinkEmail(email, token) {
   try {
     const oAuth2Client = new google.auth.OAuth2(
@@ -82,8 +82,113 @@ async function sendMagicLinkEmail(email, token) {
     const timestamp = Date.now();
     const magicLinkUrl = `${SITE_URL}/auth/callback?token=${token}&_t=${timestamp}`;
 
-    // ... (el HTML y texto del email quedan igual que antes) ...
-    // (No los repito acá para no hacer el mensaje eterno, pero mantené el mismo HTML que tenías)
+    // ✅ TEXTO PLANO DEL EMAIL
+    const textContent = `
+Hola,
+
+Has solicitado un enlace de acceso para tu cuenta en Sistema-administracion-parrilla-clon.
+
+🔐 Inicia sesión aquí: ${magicLinkUrl}
+
+⚠️ Este enlace es de UN SOLO USO y expirará en 15 minutos.
+Si ya lo has utilizado, solicita uno nuevo desde la página de inicio.
+
+Si el enlace no funciona, cópialo y pégalo en tu navegador.
+
+Si no solicitaste este enlace, ignora este correo.
+
+© 2026 - Sistema-administracion-parrilla-clon
+`;
+
+    //  HTML DEL EMAIL
+    const htmlContent = `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>
+    body { font-family: Arial, sans-serif; line-height: 1.6; color: #333; }
+    .container { max-width: 600px; margin: 0 auto; padding: 20px; }
+    .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 20px; text-align: center; border-radius: 10px 10px 0 0; }
+    .content { background: #f8f9fa; padding: 30px; border-radius: 0 0 10px 10px; }
+    .button {
+      display: inline-block;
+      background: #28a745;
+      color: #ffffff !important;
+      padding: 12px 30px;
+      text-decoration: none;
+      border-radius: 5px;
+      font-weight: bold;
+      border: none;
+      cursor: pointer;
+      font-size: 16px;
+    }
+    .button:hover { background: #218838; }
+    .button:visited, .button:active { color: #ffffff !important; }
+    .footer { text-align: center; margin-top: 20px; font-size: 12px; color: #6c757d; }
+    .warning {
+      background: #fff3cd;
+      border: 1px solid #ffc107;
+      border-radius: 8px;
+      padding: 12px;
+      margin: 10px 0;
+      text-align: center;
+      font-size: 0.9rem;
+      color: #856404;
+    }
+    .single-use {
+      background: #e8f5e9;
+      border: 1px solid #4caf50;
+      border-radius: 8px;
+      padding: 12px;
+      margin: 10px 0;
+      text-align: center;
+      font-size: 0.9rem;
+      color: #2e7d32;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h2>🔐 Enlace de acceso</h2>
+    </div>
+    <div class="content">
+      <p>Has solicitado un enlace de acceso para tu cuenta.</p>
+
+      <p style="text-align: center; margin: 30px 0;">
+        <a href="${magicLinkUrl}" target="_blank" rel="noopener noreferrer" class="button">Iniciar sesión</a>
+      </p>
+
+      <p>O copia este enlace en tu navegador:</p>
+      <p style="word-break: break-all; background: #e9ecef; padding: 10px; border-radius: 5px; font-size: 0.9rem;">
+        ${magicLinkUrl}
+      </p>
+
+      <div class="single-use">
+        🔒 Este enlace es de <strong>UN SOLO USO</strong>.
+        <br>
+        Si ya lo has utilizado, solicita uno nuevo desde la página de inicio.
+      </div>
+
+      <div class="warning">
+        ⏰ Este enlace expirará en <strong>15 minutos</strong>.
+      </div>
+
+      <p>Si no solicitaste este enlace, ignora este correo.</p>
+
+      <p style="font-size: 13px; color: #888888; text-align: center; margin-top: 15px;">
+        💡 Agrega <strong style="color: #667eea;">${FROM_EMAIL}</strong> a tus contactos para asegurar la entrega.
+      </p>
+    </div>
+    <div class="footer">
+      <p>© 2026 - Sistema-administracion-parrilla-clon</p>
+    </div>
+  </div>
+</body>
+</html>
+`;
 
     await transporter.sendMail({
       from: `"Franco De Vincentis - App Tareas" <${FROM_EMAIL}>`,
