@@ -1,18 +1,90 @@
+# ============================================
+# NETLIFY.TOML — Sistema Administración Parrilla
+# ============================================
+
 [build]
   command = "npm run build"
   publish = "dist"
   functions = "netlify/functions"
 
+# ============================================
+# FUNCIONES SERVERLESS
+# ============================================
 [functions]
   node_bundler = "esbuild"
 
+# Variables de entorno por contexto (opcional, pero recomendado)
+# Definí los valores reales en Netlify UI → Site settings → Environment variables
+[context.production.environment]
+  VITE_AUTH_MODE = "prod"
+
+[context.deploy-preview.environment]
+  VITE_AUTH_MODE = "prod"
+
+[context.branch-deploy.environment]
+  VITE_AUTH_MODE = "prod"
+
+# ============================================
+# REDIRECTS
+# ============================================
+# SPA fallback: cualquier ruta desconocida → index.html (BrowserRouter)
 [[redirects]]
   from = "/*"
   to = "/index.html"
   status = 200
 
+# Las Netlify Functions NO deben pasar por el redirect del SPA
+# (Netlify las resuelve automáticamente antes del redirect, pero lo dejamos explícito)
+[[redirects]]
+  from = "/.netlify/functions/*"
+  to = "/.netlify/functions/:splat"
+  status = 200
+  force = false
+
+# ============================================
+# HEADERS DE SEGURIDAD Y CACHÉ
+# ============================================
+# Cache-Control global: no cachear nada (SPA con auth dinámica)
 [[headers]]
   for = "/*"
   [headers.values]
     Cache-Control = "no-cache, no-store, must-revalidate"
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    X-XSS-Protection = "1; mode=block"
+    Referrer-Policy = "strict-origin-when-cross-origin"
 
+# Assets con hash de Vite: cachear agresivamente (son inmutables)
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+# El index.html nunca se cachea
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "no-cache, no-store, must-revalidate"
+
+# _redirects y netlify.toml no se sirven, pero por las dudas
+[[headers]]
+  for = "/_redirects"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+# ============================================
+# REDIRECTS DE AUTENTICACIÓN (fallback explícito)
+# ============================================
+# Aseguramos que /auth/callback siempre sirva el SPA (BrowserRouter)
+[[redirects]]
+  from = "/auth/callback"
+  to = "/index.html"
+  status = 200
+
+# ============================================
+# NOTAS
+# ============================================
+# - VITE_AUTH_MODE se usa en src/lib/environment.js como override opcional.
+#   Si no está definida, la detección es por hostname + puerto.
+# - En local (npm run dev) Vite NO lee este archivo; usá .env.local.
+# - Los headers de seguridad son opcionales pero recomendados.
