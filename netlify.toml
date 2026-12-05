@@ -29,6 +29,12 @@
 # ============================================
 # SPA fallback: cualquier ruta desconocida → index.html (BrowserRouter)
 # (Netlify resuelve automáticamente las funciones en netlify/functions antes de este redirect)
+
+[[redirects]]
+  from = "/auth/callback"
+  to = "/index.html"
+  status = 200
+
 [[redirects]]
   from = "/*"
   to = "/index.html"
