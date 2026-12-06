@@ -1,11 +1,11 @@
 // src/pages/AuthCallback.jsx
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { supabase } from "../lib/supabase";
 
 function AuthCallback() {
   const [status, setStatus] = useState("Verificando tu enlace...");
   const [error, setError] = useState(null);
-  const [processed, setProcessed] = useState(false);
+  const processedRef = useRef(false);   // ✅ useRef en lugar de useState
 
   // ─── Extrae token del SMTP propio (?token=...) usando href completo ───
   const extractSmtpToken = () => {
@@ -56,8 +56,11 @@ function AuthCallback() {
   };
 
   useEffect(() => {
-    if (processed) return;
-    setProcessed(true);
+    console.log("🔍 useEffect de AuthCallback ejecutado. processedRef:", processedRef.current);
+
+    // ✅ Evitar doble ejecución en StrictMode (desarrollo)
+    if (processedRef.current) return;
+    processedRef.current = true;
 
     const verify = async () => {
       console.log("🔍 AuthCallback - URL completa:", window.location.href);
@@ -172,7 +175,7 @@ function AuthCallback() {
 
     const timer = setTimeout(verify, 150);
     return () => clearTimeout(timer);
-  }, [processed]);
+  }, []);   // ✅ Dependencia vacía (solo una vez por montaje)
 
   return (
     <div className="auth-callback-container">
