@@ -12,7 +12,7 @@ function AuthCallback() {
     const currentUrl = window.location.href;
     const match = currentUrl.match(/[?&]token=([^&]+)/);
     if (match) {
-      console.log("🔑 Token SMTP extraído de URL:", match[1].substring(0, 20) + "...");
+      console.log("🔑 Token SMTP extraído:", match[1].substring(0, 20) + "...");
       return match[1];
     }
     return null;
@@ -51,7 +51,6 @@ function AuthCallback() {
 
   const redirectToDashboard = () => {
     console.log("➡️ Redirigiendo al dashboard...");
-    // Limpiar tokens de la URL antes de navegar
     window.history.replaceState({}, "", "/dashboard");
     window.location.replace("/dashboard");
   };
@@ -63,6 +62,7 @@ function AuthCallback() {
     const verify = async () => {
       console.log("🔍 AuthCallback - URL completa:", window.location.href);
       console.log("🔍 AuthCallback - Search:", window.location.search);
+      console.log("🔍 AuthCallback - Hash:", window.location.hash);
 
       try {
         // ═══════════════════════════════════════════════════════
@@ -70,10 +70,9 @@ function AuthCallback() {
         // ═══════════════════════════════════════════════════════
         const code = extractPkceCode();
         if (code) {
-          console.log("🔑 Detectado PKCE code (Supabase local)");
+          console.log("🔑 Detectado PKCE code");
           const { data, error: exchangeError } =
             await supabase.auth.exchangeCodeForSession(code);
-
           if (exchangeError) throw exchangeError;
           if (!data.session) throw new Error("No se obtuvo sesión");
 
@@ -88,12 +87,11 @@ function AuthCallback() {
         // ═══════════════════════════════════════════════════════
         const hashSession = extractHashSession();
         if (hashSession) {
-          console.log("🔑 Detectada sesión en hash (Supabase implicit)");
+          console.log("🔑 Detectada sesión en hash");
           const { data, error: setSessionError } = await supabase.auth.setSession({
             access_token: hashSession.access_token,
             refresh_token: hashSession.refresh_token,
           });
-
           if (setSessionError) throw setSessionError;
           if (!data.session) throw new Error("No se obtuvo sesión");
 
@@ -108,7 +106,7 @@ function AuthCallback() {
         // ═══════════════════════════════════════════════════════
         const smtpToken = extractSmtpToken();
         if (smtpToken) {
-          console.log("🔑 Detectado token SMTP propio (prod)");
+          console.log("🔑 Detectado token SMTP propio");
           console.log("🌐 Haciendo fetch a verify-magic-link...");
 
           const response = await fetch("/.netlify/functions/verify-magic-link", {
@@ -172,7 +170,6 @@ function AuthCallback() {
       }
     };
 
-    // Pequeño delay para asegurar que Supabase procesó el hash (si aplica)
     const timer = setTimeout(verify, 150);
     return () => clearTimeout(timer);
   }, [processed]);
