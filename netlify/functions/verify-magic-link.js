@@ -5,7 +5,7 @@ import jwt from "jsonwebtoken";
 //  Cliente ADMIN
 const supabaseAdmin = createClient(
   process.env.SUPABASE_URL,
-  process.env.SUPABASE_SECRET_KEY
+  process.env.SUPABASE_SECRET_KEY,
 );
 
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -28,7 +28,12 @@ function verifyJWT(token) {
 }
 
 //  Login con reintentos
-const loginWithRetry = async (email, password, maxRetries = 5, delay = 2000) => {
+const loginWithRetry = async (
+  email,
+  password,
+  maxRetries = 5,
+  delay = 2000,
+) => {
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
       const { data, error } = await supabaseAdmin.auth.signInWithPassword({
@@ -41,7 +46,10 @@ const loginWithRetry = async (email, password, maxRetries = 5, delay = 2000) => 
       }
       if (error) {
         console.warn(`⚠️ Intento ${attempt} falló: ${error.message}`);
-        if (error.message?.includes("Invalid login credentials") && attempt < maxRetries) {
+        if (
+          error.message?.includes("Invalid login credentials") &&
+          attempt < maxRetries
+        ) {
           await new Promise((resolve) => setTimeout(resolve, delay));
           continue;
         }
@@ -74,6 +82,9 @@ export const handler = async (event) => {
 
   try {
     const { token } = JSON.parse(event.body);
+    console.log("🔍 Token recibido (primeros 30):", token.substring(0, 30));
+    console.log("🔍 Token recibido (longitud):", token.length);
+    console.log("🔍 Token recibido (últimos 10):", token.slice(-10));
 
     if (!token) {
       return {
@@ -167,7 +178,8 @@ export const handler = async (event) => {
       "Temp_" + token.substring(0, 20) + "_" + Date.now().toString().slice(-6);
 
     //  6. Verificar si el usuario existe
-    const { data: users, error: listError } = await supabaseAdmin.auth.admin.listUsers();
+    const { data: users, error: listError } =
+      await supabaseAdmin.auth.admin.listUsers();
     if (listError) {
       console.error("❌ Error listando usuarios:", listError);
       return {
@@ -201,10 +213,10 @@ export const handler = async (event) => {
       }
       await new Promise((resolve) => setTimeout(resolve, 2000));
     } else {
-      const { error: updateError } = await supabaseAdmin.auth.admin.updateUserById(
-        existingUser.id,
-        { password: temporaryPassword },
-      );
+      const { error: updateError } =
+        await supabaseAdmin.auth.admin.updateUserById(existingUser.id, {
+          password: temporaryPassword,
+        });
       if (updateError) {
         console.error("❌ Error actualizando contraseña:", updateError);
         return {
