@@ -8,6 +8,9 @@ const supabaseAdmin = createClient(
   process.env.SUPABASE_SECRET_KEY,
 );
 
+// Justo después de crear supabaseAdmin:
+console.log("🔧 verify-magic-link init | SUPABASE_URL:", process.env.SUPABASE_URL?.slice(0, 35));
+
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) {
   console.error("❌ ERROR: JWT_SECRET no configurado");
@@ -59,8 +62,14 @@ const loginWithRetry = async (email, password, maxRetries = 5, delay = 2000) => 
   return { data: null, error: new Error("Máximo de reintentos") };
 };
 
-async function findTokenWithDebug(token, email) {
-  console.log("🔍 Buscando token exacto en magic_links para:", email);
+async function findTokenWithDebug(token, email, jti) {
+  const normalizedEmail = email?.trim().toLowerCase();
+  console.log("🔍 Buscando token exacto en magic_links:", {
+    email: normalizedEmail,
+    jti,
+    tokenTail: token.slice(-12),
+    tokenLen: token.length,
+  });
 
   const { data: exactMatch, error } = await supabaseAdmin
     .from("magic_links")
@@ -78,34 +87,40 @@ async function findTokenWithDebug(token, email) {
   }
 
   if (exactMatch) {
-    console.log("✅ Coincidencia exacta encontrada, id:", exactMatch.id, "is_used:", exactMatch.is_used);
+    console.log("✅ Coincidencia exacta encontrada:", {
+      id: exactMatch.id,
+      is_used: exactMatch.is_used,
+      created_at: exactMatch.created_at,
+    });
     return { data: exactMatch, error: null };
   }
 
-  // Si no hubo coincidencia exacta, inspeccionamos los últimos 3 tokens de ese email
   const { data: recentRows, error: recentError } = await supabaseAdmin
     .from("magic_links")
     .select("id, email, token, is_used, created_at, expires_at")
-    .eq("email", email)
+    .eq("email", normalizedEmail)
     .order("id", { ascending: false })
     .limit(3);
 
-  if (recentError) {
-    console.error("❌ Error consultando últimos tokens:", recentError);
-  } else {
-    console.warn("⚠️ No hubo coincidencia exacta. Últimos tokens del email:", {
-      receivedLength: token.length,
-      receivedTail: token.slice(-12),
-      recent: (recentRows || []).map((row) => ({
-        id: row.id,
-        created_at: row.created_at,
-        is_used: row.is_used,
-        dbLength: row.token?.length,
-        dbTail: row.token?.slice(-12),
-        exactEqual: row.token === token,
-      })),
-    });
-  }
+  const { data: anyRecentRows, error: anyError } = await supabaseAdmin
+    .from("magic_links")
+    .select("id, email, is_used, created_at")
+    .order("id", { ascending: false })
+    .limit(3);
+
+  console.warn("⚠️ No hubo coincidencia exacta:", {
+    recentError: recentError?.message || null,
+    recentForEmail: (recentRows || []).map((row) => ({
+      id: row.id,
+      created_at: row.created_at,
+      is_used: row.is_used,
+      dbLen: row.token?.length,
+      dbTail: row.token?.slice(-12),
+      exactEqual: row.token === token,
+    })),
+    anyError: anyError?.message || null,
+    anyRecentRows: anyRecentRows || [],
+  });
 
   return { data: null, error: { code: "NOT_FOUND", message: "Token no encontrado" } };
 }
@@ -153,7 +168,7 @@ export const handler = async (event) => {
     }
 
     // ✅ 2. Buscar el TOKEN en la DB (con reintentos por latencia de replicación)
-    const { data: dbToken, error: dbError } = await findTokenWithDebug(token, email);
+  const { data: dbToken, error: dbError } = await findTokenWithDebug(token, email, jti);
 
     if (!dbToken) {
       console.error("❌ Token no encontrado en DB después de reintentos:", dbError);

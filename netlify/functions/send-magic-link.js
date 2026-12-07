@@ -8,7 +8,13 @@ import crypto from "crypto";
 //  Cliente ADMIN con la Secret Key (salta RLS)
 const supabaseAdmin = createClient(
   process.env.SUPABASE_URL,
-  process.env.SUPABASE_SECRET_KEY
+  process.env.SUPABASE_SECRET_KEY,
+);
+
+// Justo después de crear supabaseAdmin:
+console.log(
+  "🔧 send-magic-link init | SUPABASE_URL:",
+  process.env.SUPABASE_URL?.slice(0, 35),
 );
 
 const CLIENT_ID = process.env.GMAIL_CLIENT_ID;
@@ -249,19 +255,34 @@ export const handler = async (event) => {
 
     //  Generar token
     const token = generateJWT(email);
+    const decodedToken = jwt.decode(token);
+    const normalizedEmail = email.trim().toLowerCase();
 
-    //  Guardar el TOKEN en la DB (tu tabla usa `token`, no `token_hash`)
-    const { error: dbError } = await supabaseAdmin
+    console.log("📝 Insertando magic_link:", {
+      email: normalizedEmail,
+      jti: decodedToken?.jti,
+      tokenTail: token.slice(-12),
+      tokenLen: token.length,
+    });
+
+    // Guardar el TOKEN en la DB
+    const { data: insertedRow, error: dbError } = await supabaseAdmin
       .from("magic_links")
       .insert({
-        email: email,
-        token: token, // ← tu columna se llama `token`
+        email: normalizedEmail,
+        token: token,
         expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
-        is_used: false, // ← tu columna booleana
-      });
+        is_used: false,
+      })
+      .select("id, email, is_used, created_at")
+      .single();
 
     if (dbError) {
-      console.error("❌ Error guardando token en DB:", dbError);
+      console.error("❌ Error guardando token en DB:", {
+        code: dbError.code,
+        message: dbError.message,
+        details: dbError.details,
+      });
       return {
         statusCode: 500,
         headers: {
@@ -271,6 +292,8 @@ export const handler = async (event) => {
         body: JSON.stringify({ error: "Error guardando el token" }),
       };
     }
+
+    console.log("✅ Insertado en magic_links:", insertedRow);
 
     //  Enviar el email
     const emailSent = await sendMagicLinkEmail(email, token);
