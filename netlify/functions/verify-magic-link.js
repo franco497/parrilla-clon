@@ -59,37 +59,55 @@ const loginWithRetry = async (email, password, maxRetries = 5, delay = 2000) => 
   return { data: null, error: new Error("Máximo de reintentos") };
 };
 
-// ✅ Buscar token en DB con reintentos (para manejar latencia de replicación)
-async function findTokenWithRetry(token, maxRetries = 3, baseDelay = 500) {
-  let lastError = null;
+async function findTokenWithDebug(token, email) {
+  console.log("🔍 Buscando token exacto en magic_links para:", email);
 
-  for (let attempt = 1; attempt <= maxRetries; attempt++) {
-    console.log(`🔍 Buscando token en DB (intento ${attempt}/${maxRetries})...`);
+  const { data: exactMatch, error } = await supabaseAdmin
+    .from("magic_links")
+    .select("id, email, token, is_used, created_at, expires_at")
+    .eq("token", token)
+    .maybeSingle();
 
-    const { data, error } = await supabaseAdmin
-      .from("magic_links")
-      .select("*")
-      .eq("token", token)
-      .single();
-
-    if (!error && data) {
-      console.log(`✅ Token encontrado en intento ${attempt}`);
-      return { data, error: null };
-    }
-
-    lastError = error;
-    console.warn(
-      `⚠️ Intento ${attempt} no encontró el token: ${error?.message || "sin datos"}`,
-    );
-
-    if (attempt < maxRetries) {
-      const delay = baseDelay * attempt; // 500ms, 1000ms, 1500ms
-      console.log(`⏳ Esperando ${delay}ms antes del siguiente intento...`);
-      await new Promise((resolve) => setTimeout(resolve, delay));
-    }
+  if (error) {
+    console.error("❌ Error de consulta en magic_links:", {
+      code: error.code,
+      message: error.message,
+      details: error.details,
+    });
+    return { data: null, error };
   }
 
-  return { data: null, error: lastError };
+  if (exactMatch) {
+    console.log("✅ Coincidencia exacta encontrada, id:", exactMatch.id, "is_used:", exactMatch.is_used);
+    return { data: exactMatch, error: null };
+  }
+
+  // Si no hubo coincidencia exacta, inspeccionamos los últimos 3 tokens de ese email
+  const { data: recentRows, error: recentError } = await supabaseAdmin
+    .from("magic_links")
+    .select("id, email, token, is_used, created_at, expires_at")
+    .eq("email", email)
+    .order("id", { ascending: false })
+    .limit(3);
+
+  if (recentError) {
+    console.error("❌ Error consultando últimos tokens:", recentError);
+  } else {
+    console.warn("⚠️ No hubo coincidencia exacta. Últimos tokens del email:", {
+      receivedLength: token.length,
+      receivedTail: token.slice(-12),
+      recent: (recentRows || []).map((row) => ({
+        id: row.id,
+        created_at: row.created_at,
+        is_used: row.is_used,
+        dbLength: row.token?.length,
+        dbTail: row.token?.slice(-12),
+        exactEqual: row.token === token,
+      })),
+    });
+  }
+
+  return { data: null, error: { code: "NOT_FOUND", message: "Token no encontrado" } };
 }
 
 export const handler = async (event) => {
@@ -135,7 +153,7 @@ export const handler = async (event) => {
     }
 
     // ✅ 2. Buscar el TOKEN en la DB (con reintentos por latencia de replicación)
-    const { data: dbToken, error: dbError } = await findTokenWithRetry(token);
+    const { data: dbToken, error: dbError } = await findTokenWithDebug(token, email);
 
     if (!dbToken) {
       console.error("❌ Token no encontrado en DB después de reintentos:", dbError);
