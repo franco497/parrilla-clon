@@ -9,12 +9,12 @@ import crypto from "crypto";
 const supabaseAdmin = createClient(
   process.env.SUPABASE_URL,
   process.env.SUPABASE_SECRET_KEY,
-);
-
-// Justo después de crear supabaseAdmin:
-console.log(
-  "🔧 send-magic-link init | SUPABASE_URL:",
-  process.env.SUPABASE_URL?.slice(0, 35),
+  {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+    },
+  },
 );
 
 const CLIENT_ID = process.env.GMAIL_CLIENT_ID;
@@ -61,7 +61,7 @@ async function checkRateLimit(email) {
   return count < RATE_LIMIT;
 }
 
-// ✅ Enviar email (con el HTML y texto completos)
+//  Enviar email (con el HTML y texto completos)
 async function sendMagicLinkEmail(email, token) {
   try {
     const oAuth2Client = new google.auth.OAuth2(
@@ -88,7 +88,7 @@ async function sendMagicLinkEmail(email, token) {
     const timestamp = Date.now();
     const magicLinkUrl = `${SITE_URL}/auth/callback?token=${token}&_t=${timestamp}`;
 
-    // ✅ TEXTO PLANO DEL EMAIL
+    //  TEXTO PLANO DEL EMAIL
     const textContent = `
 Hola,
 
@@ -255,18 +255,10 @@ export const handler = async (event) => {
 
     //  Generar token
     const token = generateJWT(email);
-    const decodedToken = jwt.decode(token);
     const normalizedEmail = email.trim().toLowerCase();
 
-    console.log("📝 Insertando magic_link:", {
-      email: normalizedEmail,
-      jti: decodedToken?.jti,
-      tokenTail: token.slice(-12),
-      tokenLen: token.length,
-    });
-
     // Guardar el TOKEN en la DB
-    const { data: insertedRow, error: dbError } = await supabaseAdmin
+    const { error: dbError } = await supabaseAdmin
       .from("magic_links")
       .insert({
         email: normalizedEmail,
@@ -292,8 +284,6 @@ export const handler = async (event) => {
         body: JSON.stringify({ error: "Error guardando el token" }),
       };
     }
-
-    console.log("✅ Insertado en magic_links:", insertedRow);
 
     //  Enviar el email
     const emailSent = await sendMagicLinkEmail(email, token);

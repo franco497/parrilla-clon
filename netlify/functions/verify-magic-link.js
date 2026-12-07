@@ -2,7 +2,7 @@
 import { createClient } from "@supabase/supabase-js";
 import jwt from "jsonwebtoken";
 
-// ✅ Cliente ADMIN (solo para DB y auth.admin, NUNCA para signInWithPassword)
+//  Cliente ADMIN (solo para consultas en DB y auth.admin)
 const supabaseAdmin = createClient(
   process.env.SUPABASE_URL,
   process.env.SUPABASE_SECRET_KEY,
@@ -14,7 +14,7 @@ const supabaseAdmin = createClient(
   },
 );
 
-// ✅ Cliente separado para iniciar sesión de usuario sin contaminar supabaseAdmin
+//  Cliente separado para signInWithPassword (no contamina supabaseAdmin)
 const supabaseAuth = createClient(
   process.env.SUPABASE_URL,
   process.env.SUPABASE_ANON_KEY ||
@@ -28,21 +28,12 @@ const supabaseAuth = createClient(
   },
 );
 
-// Justo después de crear supabaseAdmin:
-console.log("🔧 verify-magic-link init:", {
-  supabaseUrlPrefix: process.env.SUPABASE_URL?.slice(0, 35),
-  secretKeyPrefix: process.env.SUPABASE_SECRET_KEY?.slice(0, 12),
-  context: process.env.CONTEXT || null,
-  functionName: process.env.AWS_LAMBDA_FUNCTION_NAME || null,
-});
-
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) {
   console.error("❌ ERROR: JWT_SECRET no configurado");
   throw new Error("JWT_SECRET es requerido");
 }
 
-// ✅ Verificar JWT
 function verifyJWT(token) {
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
@@ -55,13 +46,7 @@ function verifyJWT(token) {
   }
 }
 
-// ✅ Login con reintentos
-const loginWithRetry = async (
-  email,
-  password,
-  maxRetries = 5,
-  delay = 2000,
-) => {
+const loginWithRetry = async (email, password, maxRetries = 5, delay = 2000) => {
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
       const { data, error } = await supabaseAuth.auth.signInWithPassword({
@@ -69,11 +54,9 @@ const loginWithRetry = async (
         password,
       });
       if (!error && data?.session) {
-        console.log(`✅ Sesión iniciada en intento ${attempt}`);
         return { data, error: null };
       }
       if (error) {
-        console.warn(`⚠️ Intento ${attempt} falló: ${error.message}`);
         if (
           error.message?.includes("Invalid login credentials") &&
           attempt < maxRetries
@@ -84,7 +67,6 @@ const loginWithRetry = async (
         return { data: null, error };
       }
     } catch (err) {
-      console.warn(`⚠️ Intento ${attempt} falló:`, err);
       if (attempt < maxRetries) {
         await new Promise((resolve) => setTimeout(resolve, delay));
       } else {
@@ -95,79 +77,19 @@ const loginWithRetry = async (
   return { data: null, error: new Error("Máximo de reintentos") };
 };
 
-async function findTokenWithDebug(token, email, jti) {
-  const normalizedEmail = email?.trim().toLowerCase();
-  console.log("🔍 Buscando token exacto en magic_links:", {
-    email: normalizedEmail,
-    jti,
-    tokenTail: token.slice(-12),
-    tokenLen: token.length,
-  });
-
-  const { count: totalCount, error: countError } = await supabaseAdmin
+async function findMagicLinkToken(token) {
+  const { data, error } = await supabaseAdmin
     .from("magic_links")
-    .select("*", { count: "exact", head: true });
-
-  console.log("📊 Conteo total en magic_links:", {
-    totalCount,
-    countError: countError?.message || null,
-  });
-
-  const { data: exactMatch, error } = await supabaseAdmin
-    .from("magic_links")
-    .select("id, email, token, is_used, created_at, expires_at")
+    .select("*")
     .eq("token", token)
     .maybeSingle();
 
   if (error) {
-    console.error("❌ Error de consulta en magic_links:", {
-      code: error.code,
-      message: error.message,
-      details: error.details,
-    });
+    console.error("❌ Error consultando magic_links:", error);
     return { data: null, error };
   }
 
-  if (exactMatch) {
-    console.log("✅ Coincidencia exacta encontrada:", {
-      id: exactMatch.id,
-      is_used: exactMatch.is_used,
-      created_at: exactMatch.created_at,
-    });
-    return { data: exactMatch, error: null };
-  }
-
-  const { data: recentRows, error: recentError } = await supabaseAdmin
-    .from("magic_links")
-    .select("id, email, token, is_used, created_at, expires_at")
-    .eq("email", normalizedEmail)
-    .order("id", { ascending: false })
-    .limit(3);
-
-  const { data: anyRecentRows, error: anyError } = await supabaseAdmin
-    .from("magic_links")
-    .select("id, email, is_used, created_at")
-    .order("id", { ascending: false })
-    .limit(3);
-
-  console.warn("⚠️ No hubo coincidencia exacta:", {
-    recentError: recentError?.message || null,
-    recentForEmail: (recentRows || []).map((row) => ({
-      id: row.id,
-      created_at: row.created_at,
-      is_used: row.is_used,
-      dbLen: row.token?.length,
-      dbTail: row.token?.slice(-12),
-      exactEqual: row.token === token,
-    })),
-    anyError: anyError?.message || null,
-    anyRecentRows: anyRecentRows || [],
-  });
-
-  return {
-    data: null,
-    error: { code: "NOT_FOUND", message: "Token no encontrado" },
-  };
+  return { data, error: null };
 }
 
 export const handler = async (event) => {
@@ -187,7 +109,6 @@ export const handler = async (event) => {
     const { token } = JSON.parse(event.body);
 
     if (!token) {
-      console.error("❌ Token vacío");
       return {
         statusCode: 400,
         headers: {
@@ -198,10 +119,9 @@ export const handler = async (event) => {
       };
     }
 
-    // ✅ 1. Verificar JWT
-    const { valid, email, decoded, jti, error } = verifyJWT(token);
+    // 1. Verificar JWT
+    const { valid, email, error } = verifyJWT(token);
     if (!valid) {
-      console.error("❌ JWT inválido:", error);
       return {
         statusCode: 400,
         headers: {
@@ -212,18 +132,9 @@ export const handler = async (event) => {
       };
     }
 
-    // ✅ 2. Buscar el TOKEN en la DB (con reintentos por latencia de replicación)
-    const { data: dbToken, error: dbError } = await findTokenWithDebug(
-      token,
-      email,
-      jti,
-    );
-
+    // 2. Buscar el token en la DB
+    const { data: dbToken } = await findMagicLinkToken(token);
     if (!dbToken) {
-      console.error(
-        "❌ Token no encontrado en DB después de reintentos:",
-        dbError,
-      );
       return {
         statusCode: 400,
         headers: {
@@ -234,9 +145,8 @@ export const handler = async (event) => {
       };
     }
 
-    // ✅ 3. Verificar que no esté usado y que no haya expirado
+    // 3. Verificar estado y expiración
     if (dbToken.is_used) {
-      console.error("❌ Token ya usado");
       return {
         statusCode: 400,
         headers: {
@@ -248,7 +158,6 @@ export const handler = async (event) => {
     }
 
     if (new Date(dbToken.expires_at) < new Date()) {
-      console.error("❌ Token expirado");
       return {
         statusCode: 400,
         headers: {
@@ -259,7 +168,7 @@ export const handler = async (event) => {
       };
     }
 
-    // ✅ 4. Marcar como usado (ANTES de crear la sesión, para evitar reuso)
+    // 4. Marcar como usado antes de crear/iniciar sesión
     const { error: updateError } = await supabaseAdmin
       .from("magic_links")
       .update({ is_used: true })
@@ -277,11 +186,10 @@ export const handler = async (event) => {
       };
     }
 
-    // ✅ 5. Generar contraseña temporal
+    // 5. Contraseña temporal y sincronización en Supabase Auth
     const temporaryPassword =
       "Temp_" + token.substring(0, 20) + "_" + Date.now().toString().slice(-6);
 
-    // ✅ 6. Verificar si el usuario existe
     const { data: users, error: listError } =
       await supabaseAdmin.auth.admin.listUsers();
     if (listError) {
@@ -300,7 +208,7 @@ export const handler = async (event) => {
 
     if (!existingUser) {
       const { error: signUpError } = await supabaseAdmin.auth.admin.createUser({
-        email: email,
+        email,
         password: temporaryPassword,
         email_confirm: true,
       });
@@ -335,7 +243,7 @@ export const handler = async (event) => {
       await new Promise((resolve) => setTimeout(resolve, 2000));
     }
 
-    // ✅ 7. Iniciar sesión
+    // 6. Iniciar sesión en el cliente auth separado
     const { data: session, error: loginError } = await loginWithRetry(
       email,
       temporaryPassword,
