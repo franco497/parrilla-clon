@@ -9,7 +9,18 @@ const supabaseAdmin = createClient(
 );
 
 // Justo después de crear supabaseAdmin:
-console.log("🔧 verify-magic-link init | SUPABASE_URL:", process.env.SUPABASE_URL?.slice(0, 35));
+console.log(
+  "🔧 verify-magic-link init | SUPABASE_URL:",
+  process.env.SUPABASE_URL?.slice(0, 35),
+);
+
+// Justo después de crear supabaseAdmin:
+console.log("🔧 verify-magic-link init:", {
+  supabaseUrlPrefix: process.env.SUPABASE_URL?.slice(0, 35),
+  secretKeyPrefix: process.env.SUPABASE_SECRET_KEY?.slice(0, 12),
+  context: process.env.CONTEXT || null,
+  functionName: process.env.AWS_LAMBDA_FUNCTION_NAME || null,
+});
 
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) {
@@ -31,7 +42,12 @@ function verifyJWT(token) {
 }
 
 // ✅ Login con reintentos
-const loginWithRetry = async (email, password, maxRetries = 5, delay = 2000) => {
+const loginWithRetry = async (
+  email,
+  password,
+  maxRetries = 5,
+  delay = 2000,
+) => {
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
       const { data, error } = await supabaseAdmin.auth.signInWithPassword({
@@ -44,7 +60,10 @@ const loginWithRetry = async (email, password, maxRetries = 5, delay = 2000) => 
       }
       if (error) {
         console.warn(`⚠️ Intento ${attempt} falló: ${error.message}`);
-        if (error.message?.includes("Invalid login credentials") && attempt < maxRetries) {
+        if (
+          error.message?.includes("Invalid login credentials") &&
+          attempt < maxRetries
+        ) {
           await new Promise((resolve) => setTimeout(resolve, delay));
           continue;
         }
@@ -69,6 +88,15 @@ async function findTokenWithDebug(token, email, jti) {
     jti,
     tokenTail: token.slice(-12),
     tokenLen: token.length,
+  });
+
+  const { count: totalCount, error: countError } = await supabaseAdmin
+    .from("magic_links")
+    .select("*", { count: "exact", head: true });
+
+  console.log("📊 Conteo total en magic_links:", {
+    totalCount,
+    countError: countError?.message || null,
   });
 
   const { data: exactMatch, error } = await supabaseAdmin
@@ -122,7 +150,10 @@ async function findTokenWithDebug(token, email, jti) {
     anyRecentRows: anyRecentRows || [],
   });
 
-  return { data: null, error: { code: "NOT_FOUND", message: "Token no encontrado" } };
+  return {
+    data: null,
+    error: { code: "NOT_FOUND", message: "Token no encontrado" },
+  };
 }
 
 export const handler = async (event) => {
@@ -168,10 +199,17 @@ export const handler = async (event) => {
     }
 
     // ✅ 2. Buscar el TOKEN en la DB (con reintentos por latencia de replicación)
-  const { data: dbToken, error: dbError } = await findTokenWithDebug(token, email, jti);
+    const { data: dbToken, error: dbError } = await findTokenWithDebug(
+      token,
+      email,
+      jti,
+    );
 
     if (!dbToken) {
-      console.error("❌ Token no encontrado en DB después de reintentos:", dbError);
+      console.error(
+        "❌ Token no encontrado en DB después de reintentos:",
+        dbError,
+      );
       return {
         statusCode: 400,
         headers: {
@@ -230,7 +268,8 @@ export const handler = async (event) => {
       "Temp_" + token.substring(0, 20) + "_" + Date.now().toString().slice(-6);
 
     // ✅ 6. Verificar si el usuario existe
-    const { data: users, error: listError } = await supabaseAdmin.auth.admin.listUsers();
+    const { data: users, error: listError } =
+      await supabaseAdmin.auth.admin.listUsers();
     if (listError) {
       console.error("❌ Error listando usuarios:", listError);
       return {
@@ -264,10 +303,10 @@ export const handler = async (event) => {
       }
       await new Promise((resolve) => setTimeout(resolve, 2000));
     } else {
-      const { error: updateUserError } = await supabaseAdmin.auth.admin.updateUserById(
-        existingUser.id,
-        { password: temporaryPassword },
-      );
+      const { error: updateUserError } =
+        await supabaseAdmin.auth.admin.updateUserById(existingUser.id, {
+          password: temporaryPassword,
+        });
       if (updateUserError) {
         console.error("❌ Error actualizando contraseña:", updateUserError);
         return {
