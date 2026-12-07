@@ -2,16 +2,30 @@
 import { createClient } from "@supabase/supabase-js";
 import jwt from "jsonwebtoken";
 
-// ✅ Cliente ADMIN
+// ✅ Cliente ADMIN (solo para DB y auth.admin, NUNCA para signInWithPassword)
 const supabaseAdmin = createClient(
   process.env.SUPABASE_URL,
   process.env.SUPABASE_SECRET_KEY,
+  {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+    },
+  },
 );
 
-// Justo después de crear supabaseAdmin:
-console.log(
-  "🔧 verify-magic-link init | SUPABASE_URL:",
-  process.env.SUPABASE_URL?.slice(0, 35),
+// ✅ Cliente separado para iniciar sesión de usuario sin contaminar supabaseAdmin
+const supabaseAuth = createClient(
+  process.env.SUPABASE_URL,
+  process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_SECRET_KEY,
+  {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+    },
+  },
 );
 
 // Justo después de crear supabaseAdmin:
@@ -50,7 +64,7 @@ const loginWithRetry = async (
 ) => {
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
-      const { data, error } = await supabaseAdmin.auth.signInWithPassword({
+      const { data, error } = await supabaseAuth.auth.signInWithPassword({
         email,
         password,
       });
